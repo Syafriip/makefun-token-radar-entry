@@ -175,6 +175,14 @@ export interface RadarData {
     global_basis: string;
     categories: PricingLine[];
   };
+  /** Every protocol in the snapshot, accounted for: scored, set aside as live, or left below the board. */
+  accounting: {
+    total: number;
+    pre_token: number;
+    scored: number;
+    live: number;
+    not_scored: number;
+  };
   rows: RadarRow[];
   live: LiveRow[];
 }
@@ -402,42 +410,18 @@ function actionFor(p: SnapshotProtocol, capital: number, chain: string): string 
   return `Deposit $${capital} of USDC into ${name} on ${chain} and keep the position open.`;
 }
 
-/**
- * A protocol's farm plan: six steps, each an action with a cost and a time. The plan is derived from
- * the protocol's own record (category, chains, TVL, age), never from a hand-written list of names.
- */
-export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
-  const chain = chainOf(p);
-  const capital = capitalFor(p);
-  const hold = holdDaysFor(age);
-  const action = actionFor(p, capital, chain);
-  const steps: FarmStep[] = [
-    {
-      text: `Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.`,
-      cost: 'under $3 of gas for the first transaction',
-      time: '5 minutes',
-    },
-    {
-      text: action,
-      cost: `$${capital} of capital and about $${capital >= 150 ? 8 : 4} of gas`,
-      time: '15 minutes to set up',
-    },
-  ];
-  if (p.chains.length >= 3) {
-    steps.push({
-      text: `Repeat the core action on a second chain ${p.name} lists, such as ${p.chains[1]}, so the wallet shows multi-chain use of the protocol.`,
-      cost: 'about $5 of bridge and gas fees',
-      time: '20 minutes',
-    });
-  }
-  if (p.change_7d !== null && p.change_7d <= -10) {
-    steps.push({
-      text: `${p.name}'s TVL fell ${Math.abs(Math.round(p.change_7d))}% in the seven days before the snapshot: start with half the capital and add the rest only if TVL holds for a full week.`,
-      cost: 'half the capital stays in the wallet, unexposed',
-      time: 'one week of watching before the second deposit',
-    });
-  }
-  steps.push(
+/** The step every plan opens with: a fresh, single-purpose wallet, its seed kept offline. */
+function walletStep(): FarmStep {
+  return {
+    text: `Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.`,
+    cost: 'under $3 of gas for the first transaction',
+    time: '5 minutes',
+  };
+}
+
+/** The steps every plan closes with: stay active weekly, hold past one snapshot, claim safely, log it. */
+function closingSteps(capital: number, hold: number): FarmStep[] {
+  return [
     {
       text: `Make one qualifying action each week, such as a deposit, a borrow, a swap or a vote.`,
       cost: 'about $2 of gas a week',
@@ -458,7 +442,42 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       cost: 'nothing but the log',
       time: '5 minutes',
     },
-  );
+  ];
+}
+
+/**
+ * A protocol's farm plan: six to eight steps, each an action with a cost and a time. The plan is
+ * derived from the protocol's own record (category, chains, TVL, age), never from a hand-written
+ * list of names: a fresh wallet, the category's core action, a second chain when the protocol
+ * lists several, a half-capital caution when its TVL just fell, then the closing steps.
+ */
+export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
+  const chain = chainOf(p);
+  const capital = capitalFor(p);
+  const hold = holdDaysFor(age);
+  const steps: FarmStep[] = [
+    walletStep(),
+    {
+      text: actionFor(p, capital, chain),
+      cost: `$${capital} of capital and about $${capital >= 150 ? 8 : 4} of gas`,
+      time: '15 minutes to set up',
+    },
+  ];
+  if (p.chains.length >= 3) {
+    steps.push({
+      text: `Repeat the core action on a second chain ${p.name} lists, such as ${p.chains[1]}, so the wallet shows multi-chain use of the protocol.`,
+      cost: 'about $5 of bridge and gas fees',
+      time: '20 minutes',
+    });
+  }
+  if (p.change_7d !== null && p.change_7d <= -10) {
+    steps.push({
+      text: `${p.name}'s TVL fell ${Math.abs(Math.round(p.change_7d))}% in the seven days before the snapshot: start with half the capital and add the rest only if TVL holds for a full week.`,
+      cost: 'half the capital stays in the wallet, unexposed',
+      time: 'one week of watching before the second deposit',
+    });
+  }
+  steps.push(...closingSteps(capital, hold));
   return steps;
 }
 
@@ -539,10 +558,38 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
       global_basis: calibration.global.basis,
       categories,
     },
+    accounting: {
+      total: snapshot.protocols.length,
+      pre_token: snapshot.protocols.filter(isPreToken).length,
+      scored: board.length,
+      live: live.length,
+      not_scored: snapshot.protocols.filter(isPreToken).length - board.length,
+    },
     rows: board.map(radarRow),
     live,
   };
   return { board, radar };
+}
+
+/** One protocol entry out of the snapshot's raw JSON, refused unless it carries the fields the model scores. */
+function protocolFrom(v: unknown, i: number): SnapshotProtocol {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new SnapshotError(`snapshot.json's protocol ${i} is not an object`);
+  const p = v as Record<string, unknown>;
+  if (typeof p.slug !== 'string' || typeof p.name !== 'string' || typeof p.tvl_usd !== 'number' || !Number.isFinite(p.tvl_usd)) {
+    throw new SnapshotError(`snapshot.json's protocol ${i} lacks a slug, a name or a TVL`);
+  }
+  return {
+    slug: p.slug,
+    name: p.name,
+    category: typeof p.category === 'string' ? p.category : null,
+    chains: Array.isArray(p.chains) ? p.chains.filter((c): c is string => typeof c === 'string') : [],
+    tvl_usd: p.tvl_usd,
+    change_7d: typeof p.change_7d === 'number' && Number.isFinite(p.change_7d) ? p.change_7d : null,
+    mcap_usd: typeof p.mcap_usd === 'number' && Number.isFinite(p.mcap_usd) ? p.mcap_usd : null,
+    listed_at: typeof p.listed_at === 'string' ? p.listed_at : null,
+    gecko_id: typeof p.gecko_id === 'string' ? p.gecko_id : null,
+    symbol: typeof p.symbol === 'string' ? p.symbol : null,
+  };
 }
 
 /** The snapshot out of a file's text, refused unless it is the shape the model scores. */
@@ -560,30 +607,11 @@ export function parseSnapshot(text: string): Snapshot {
   if (typeof o.floor_usd !== 'number' || !Number.isSafeInteger(o.floor_usd) || o.floor_usd <= 0) throw new SnapshotError('snapshot.json has no floor_usd');
   if (!Array.isArray(o.protocols)) throw new SnapshotError('snapshot.json has no protocols array');
   if (!Array.isArray(o.watchlist) || o.watchlist.some((s) => typeof s !== 'string')) throw new SnapshotError('snapshot.json has no watchlist of slugs');
-  const protocols = o.protocols.map((v, i) => {
-    if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new SnapshotError(`snapshot.json's protocol ${i} is not an object`);
-    const p = v as Record<string, unknown>;
-    if (typeof p.slug !== 'string' || typeof p.name !== 'string' || typeof p.tvl_usd !== 'number' || !Number.isFinite(p.tvl_usd)) {
-      throw new SnapshotError(`snapshot.json's protocol ${i} lacks a slug, a name or a TVL`);
-    }
-    return {
-      slug: p.slug,
-      name: p.name,
-      category: typeof p.category === 'string' ? p.category : null,
-      chains: Array.isArray(p.chains) ? p.chains.filter((c): c is string => typeof c === 'string') : [],
-      tvl_usd: p.tvl_usd,
-      change_7d: typeof p.change_7d === 'number' && Number.isFinite(p.change_7d) ? p.change_7d : null,
-      mcap_usd: typeof p.mcap_usd === 'number' && Number.isFinite(p.mcap_usd) ? p.mcap_usd : null,
-      listed_at: typeof p.listed_at === 'string' ? p.listed_at : null,
-      gecko_id: typeof p.gecko_id === 'string' ? p.gecko_id : null,
-      symbol: typeof p.symbol === 'string' ? p.symbol : null,
-    };
-  });
   return {
     as_of: o.as_of,
     source: o.source,
     floor_usd: o.floor_usd,
-    protocols,
+    protocols: o.protocols.map(protocolFrom),
     watchlist: o.watchlist as string[],
   };
 }
