@@ -16,7 +16,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSyn
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { boardIssue, buildRadar, dataScript, MODEL, parseSnapshot } from './lib/model.ts';
-import { auditBoard, auditLines, auditRadar } from './lib/audit.ts';
+import { auditBoard, auditFarmQuality, auditLines, auditRadar } from './lib/audit.ts';
 import { buildDossier } from './vendor/makefun-board.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -52,7 +52,7 @@ if (issue !== null) {
 // The self-audit: lib/audit.ts recomputes every price from the snapshot and cross-checks the
 // dashboard's data against the board. A failure here is the entry catching its own mistake, so
 // it stops the run rather than hand in a board it cannot stand behind.
-const auditIssues = [...auditBoard(snapshot, MODEL, board), ...auditRadar(radar, board)];
+const auditIssues = [...auditBoard(snapshot, MODEL, board), ...auditRadar(radar, board), ...auditFarmQuality(snapshot, board)];
 if (auditIssues.length > 0) {
   process.stderr.write(auditLines(auditIssues, board.length));
   process.exit(1);

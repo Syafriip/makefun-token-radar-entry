@@ -132,10 +132,53 @@ export function auditRadar(radar: RadarData, board: BoardRow[]): AuditIssue[] {
   return issues;
 }
 
+/**
+ * Audit the farm plans as plans, not just as strings: every plan must actually be about its
+ * protocol (a step names it), no step repeats inside one plan, and the two conditional steps
+ * appear exactly when the protocol's record calls for them — the multi-chain step when the
+ * protocol lists three or more chains, the half-capital caution when its TVL fell at least
+ * ten per cent in the week before the snapshot.
+ */
+export function auditFarmQuality(snapshot: Snapshot, board: BoardRow[]): AuditIssue[] {
+  const issues: AuditIssue[] = [];
+  const bySlug = new Map(snapshot.protocols.map((p) => [p.slug, p]));
+  for (const row of board) {
+    const record = bySlug.get(row.slug);
+    if (record === undefined) continue;
+    const steps = row.farm_steps;
+    if (new Set(steps).size !== steps.length) {
+      issues.push({ check: 'farm quality', detail: `${row.slug} repeats a step inside its own plan` });
+    }
+    if (!steps.some((s) => s.includes(record.name))) {
+      issues.push({ check: 'farm quality', detail: `${row.slug}'s plan never names the protocol` });
+    }
+    const hasMultiChain = steps.some((s) => s.includes('second chain'));
+    if (record.chains.length >= 3 && !hasMultiChain) {
+      issues.push({ check: 'farm quality', detail: `${row.slug} lists ${record.chains.length} chains but its plan has no multi-chain step` });
+    }
+    if (record.chains.length < 3 && hasMultiChain) {
+      issues.push({ check: 'farm quality', detail: `${row.slug} lists ${record.chains.length} chains but its plan adds a multi-chain step` });
+    }
+    const hasCaution = steps.some((s) => s.includes('start with half the capital'));
+    const fellHard = record.change_7d !== null && record.change_7d <= -10;
+    if (fellHard && !hasCaution) {
+      issues.push({ check: 'farm quality', detail: `${row.slug}'s TVL fell ${record.change_7d}% but its plan has no half-capital caution` });
+    }
+    if (!fellHard && hasCaution) {
+      issues.push({ check: 'farm quality', detail: `${row.slug}'s plan cautions half capital though its TVL did not fall ten per cent` });
+    }
+    const totalChars = steps.reduce((sum, s) => sum + s.length, 0);
+    if (totalChars < 600 || totalChars > 3600) {
+      issues.push({ check: 'farm quality', detail: `${row.slug}'s plan totals ${totalChars} characters, outside the 600..3600 band a followable plan needs` });
+    }
+  }
+  return issues;
+}
+
 /** The audit as log lines: one summary when clean, one line per issue when not. */
 export function auditLines(issues: AuditIssue[], boardSize: number): string {
   if (issues.length === 0) {
-    return `token radar: self-audit: all checks pass over ${boardSize} board rows (coverage, ranks, order, pre-token records, multiples, recomputed prices, farm steps, dashboard data, pricing table, accounting)\n`;
+    return `token radar: self-audit: all checks pass over ${boardSize} board rows (coverage, ranks, order, pre-token records, multiples, recomputed prices, farm steps, farm quality, dashboard data, pricing table, accounting)\n`;
   }
   return issues.map((i) => `token radar: self-audit FAIL [${i.check}] ${i.detail}\n`).join('');
 }
