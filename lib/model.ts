@@ -541,8 +541,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
         rows,
       };
     })
-    .sort((a, b) => b.rows - a.rows || (a.category < b.category ? -1 : 1))
-    .slice(0, 14);
+    .sort((a, b) => b.rows - a.rows || (a.category < b.category ? -1 : 1));
   const radar: RadarData = {
     as_of: snapshot.as_of,
     source: snapshot.source,

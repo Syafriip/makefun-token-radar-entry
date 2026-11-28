@@ -15,7 +15,8 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { boardIssue, buildRadar, dataScript, parseSnapshot } from './lib/model.ts';
+import { boardIssue, buildRadar, dataScript, MODEL, parseSnapshot } from './lib/model.ts';
+import { auditBoard, auditLines, auditRadar } from './lib/audit.ts';
 import { buildDossier } from './vendor/makefun-board.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -46,6 +47,14 @@ const { board, radar } = buildRadar(snapshot);
 const issue = boardIssue(board, snapshot);
 if (issue !== null) {
   process.stderr.write(`token radar: the model wrote a board the gate refuses: ${issue}\n`);
+  process.exit(1);
+}
+// The self-audit: lib/audit.ts recomputes every price from the snapshot and cross-checks the
+// dashboard's data against the board. A failure here is the entry catching its own mistake, so
+// it stops the run rather than hand in a board it cannot stand behind.
+const auditIssues = [...auditBoard(snapshot, MODEL, board), ...auditRadar(radar, board)];
+if (auditIssues.length > 0) {
+  process.stderr.write(auditLines(auditIssues, board.length));
   process.exit(1);
 }
 
@@ -95,5 +104,7 @@ process.stdout.write(
       .join('') +
     // How the board's prices split between category comp sets and the global fallback: the honest
     // measure of how much of the board rests on deep peer data versus the snapshot-wide median.
-    `token radar: pricing basis: ${board.filter((r) => !r.model.comp_basis.startsWith('global')).length} rows from their category's own comps, ${board.filter((r) => r.model.comp_basis.startsWith('global')).length} from the global fallback\n`,
+    `token radar: pricing basis: ${board.filter((r) => !r.model.comp_basis.startsWith('global')).length} rows from their category's own comps, ${board.filter((r) => r.model.comp_basis.startsWith('global')).length} from the global fallback\n` +
+    // The self-audit's verdict, printed on every run: the entry checked its own board before handing it in.
+    auditLines(auditIssues, board.length),
 );

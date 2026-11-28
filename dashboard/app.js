@@ -331,6 +331,33 @@
         )
       ),
       el('p', { class: 'sub', text: 'The global fallback is ' + fmtMultiple(DATA.pricing.global_multiple) + ', priced from ' + DATA.pricing.global_basis + ': it carries every category too thin to price itself.' }),
+      el('h3', { text: 'Every protocol in the snapshot, accounted for' }),
+      el('div', { class: 'table-wrap' },
+        el('table', { class: 'pricing' },
+          el('thead', null, el('tr', null,
+            el('th', { scope: 'col', text: 'Set' }),
+            el('th', { scope: 'col', text: 'Protocols' }),
+            el('th', { scope: 'col', text: 'What happens to them' })
+          )),
+          el('tbody', null,
+            el('tr', null,
+              el('td', { text: 'Scored on this board' }),
+              el('td', { class: 'num', text: String(DATA.accounting.scored) }),
+              el('td', { class: 'sub', text: 'The watchlist in full, plus the highest-TVL pre-token protocols below its floor.' })
+            ),
+            el('tr', null,
+              el('td', { text: 'Pre-token, not scored' }),
+              el('td', { class: 'num', text: String(DATA.accounting.not_scored) }),
+              el('td', { class: 'sub', text: 'Record no token but sit below the early radar\u2019s cut, or are a versioned pool of another protocol.' })
+            ),
+            el('tr', null,
+              el('td', { text: 'Already trade' }),
+              el('td', { class: 'num', text: String(DATA.accounting.total - DATA.accounting.pre_token) }),
+              el('td', { class: 'sub', text: 'Record a token: their market caps calibrate the multiples, and the largest are set aside in the Live token view.' })
+            )
+          )
+        )
+      ),
       el('p', { class: 'sub', text: 'TVL and seven-day growth come from the snapshot. Age is the time since the protocol was first listed, the best record of how long it has run with no token; an unlisted age uses ' + m.unknown_age_days + ' days. The early radar is every pre-token protocol below the watchlist floor, by TVL, and the live-token protocols are set aside with their market caps shown. An implied value is this board\u2019s own claim about what a launch would be worth if the protocol\u2019s record stayed as it is \u2014 not a prediction that a token will be issued.' })
     );
   }
