@@ -26,6 +26,10 @@
     if (days >= 365) return (days / 365).toFixed(1) + 'y';
     return Math.max(0, Math.round(days)) + 'd';
   }
+  function fmtMultiple(x) {
+    if (x === null || x === undefined || !isFinite(x)) return 'n/a';
+    return 'x' + (x >= 1 ? x.toFixed(2) : x.toFixed(4));
+  }
   // The model in one function: the page recomputes a row from the snapshot figures and the multiple
   // the row was priced with, and checks the number board.json carries, so the page's code and the
   // board's data are visibly the same arithmetic.
@@ -246,6 +250,7 @@
           el('div', { class: 'bar', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.max(3, Math.round((r.implied_value_usd / max) * 100)) + '%' })),
           el('span', { class: 'num', text: fmtUsd(r.implied_value_usd) })
         )),
+        el('td', { class: 'num', text: fmtMultiple(r.multiple) }),
         el('td', null, el('span', { class: 'status', text: 'no token' }))
       );
       tbody.appendChild(tr);
@@ -261,6 +266,7 @@
             sortHeader('growth', '7d'),
             sortHeader('age', 'Age'),
             sortHeader('implied', 'Implied value'),
+            el('th', { scope: 'col', text: 'Multiple' }),
             el('th', { scope: 'col', text: 'Token' })
           )),
           tbody
@@ -294,12 +300,36 @@
 
   function modelPanel() {
     var m = DATA.model;
+    var pricingBody = el('tbody');
+    DATA.pricing.categories.forEach(function (c) {
+      pricingBody.appendChild(el('tr', null,
+        el('td', { text: c.category }),
+        el('td', { class: 'num', text: fmtMultiple(c.multiple) }),
+        el('td', { class: 'sub', text: c.basis }),
+        el('td', { class: 'num', text: String(c.comps) }),
+        el('td', { class: 'num', text: String(c.rows) })
+      ));
+    });
     return el('section', { class: 'panel model' },
       el('h2', { text: 'How implied value is computed' }),
       el('p', { class: 'sub', text: 'The multiple is calibrated from this snapshot, not asserted: for each category it is the median market-cap-to-TVL ratio of the protocols in that category that already trade. A category needs at least ' + m.min_comp_n + ' traded protocols before its own median prices anything; thinner categories, and protocols with no category, price off the median of every traded protocol in the snapshot. Every row shows the multiple it was priced with and where that multiple came from.' }),
       el('div', { class: 'formula' },
         'implied = round( tvl_usd x multiple(category) x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') x (' + m.maturity_floor + ' + min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ' x ' + m.maturity_range + ') )'
       ),
+      el('h3', { text: 'The calibration, category by category' }),
+      el('div', { class: 'table-wrap' },
+        el('table', { class: 'pricing' },
+          el('thead', null, el('tr', null,
+            el('th', { scope: 'col', text: 'Category' }),
+            el('th', { scope: 'col', text: 'Multiple' }),
+            el('th', { scope: 'col', text: 'Priced from' }),
+            el('th', { scope: 'col', text: 'Traded comps' }),
+            el('th', { scope: 'col', text: 'Board rows' })
+          )),
+          pricingBody
+        )
+      ),
+      el('p', { class: 'sub', text: 'The global fallback is ' + fmtMultiple(DATA.pricing.global_multiple) + ', priced from ' + DATA.pricing.global_basis + ': it carries every category too thin to price itself.' }),
       el('p', { class: 'sub', text: 'TVL and seven-day growth come from the snapshot. Age is the time since the protocol was first listed, the best record of how long it has run with no token; an unlisted age uses ' + m.unknown_age_days + ' days. The early radar is every pre-token protocol below the watchlist floor, by TVL, and the live-token protocols are set aside with their market caps shown. An implied value is this board\u2019s own claim about what a launch would be worth if the protocol\u2019s record stayed as it is \u2014 not a prediction that a token will be issued.' })
     );
   }

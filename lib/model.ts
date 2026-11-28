@@ -149,6 +149,15 @@ export interface LiveRow {
   change_7d: number | null;
 }
 
+/** One category's line in the dashboard's pricing table: what priced its rows, and how deep the evidence is. */
+export interface PricingLine {
+  category: string;
+  multiple: number;
+  basis: string;
+  comps: number;
+  rows: number;
+}
+
 /** Everything the dashboard needs: the board, the live set, and the model it runs. */
 export interface RadarData {
   as_of: string;
@@ -160,6 +169,12 @@ export interface RadarData {
   board_size: number;
   early_size: number;
   live_size: number;
+  /** The calibration, summarised for the model panel: the global fallback and each category's line. */
+  pricing: {
+    global_multiple: number;
+    global_basis: string;
+    categories: PricingLine[];
+  };
   rows: RadarRow[];
   live: LiveRow[];
 }
@@ -201,12 +216,19 @@ export interface CompPrice {
   basis: string;
 }
 
+/** Everything calibration learned: the per-category prices, the global fallback, and the comp counts. */
+export interface Calibration {
+  prices: Map<string | null, CompPrice>;
+  global: CompPrice;
+  compCounts: Map<string, number>;
+}
+
 /**
  * Calibrate a multiple for every category from the snapshot's traded protocols: the median
  * market-cap-to-TVL ratio of the protocols that already have a token. Categories with fewer than
  * MIN_COMP_N traded peers, and protocols with no category, price off the global median instead.
  */
-export function calibrateMultiples(snapshot: Snapshot, model: ModelConstants): Map<string | null, CompPrice> {
+export function calibrateMultiples(snapshot: Snapshot, model: ModelConstants): Calibration {
   const ratiosByCategory = new Map<string, number[]>();
   const all: number[] = [];
   for (const p of snapshot.protocols) {
@@ -234,7 +256,8 @@ export function calibrateMultiples(snapshot: Snapshot, model: ModelConstants): M
         : global,
     );
   }
-  return prices;
+  const compCounts = new Map<string, number>([...ratiosByCategory].map(([c, r]) => [c, r.length]));
+  return { prices, global, compCounts };
 }
 
 /** The three multipliers and the implied value one protocol gets under `model`, priced at `multiple`. */
@@ -294,7 +317,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     .slice(0, EARLY_ROWS);
   for (const p of early) chosen.set(p.slug, p);
 
-  const prices = calibrateMultiples(snapshot, model);
+  const { prices } = calibrateMultiples(snapshot, model);
   const scored = [...chosen.values()].map((p) => {
     const price = prices.get(p.category) ?? { multiple: model.fallback_multiple, basis: 'fallback constant' };
     // Price with the multiple at the precision the board publishes, so the figure a reader sees is
@@ -482,6 +505,25 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   const board = buildBoard(snapshot, model);
   const live = liveRows(snapshot);
   const early = board.filter((r) => !snapshot.watchlist.includes(r.slug)).length;
+  const calibration = calibrateMultiples(snapshot, model);
+  const rowsByCategory = new Map<string, number>();
+  for (const r of board) {
+    const c = r.category ?? 'Other';
+    rowsByCategory.set(c, (rowsByCategory.get(c) ?? 0) + 1);
+  }
+  const categories: PricingLine[] = [...rowsByCategory.entries()]
+    .map(([category, rows]) => {
+      const price = calibration.prices.get(category === 'Other' ? null : category) ?? calibration.global;
+      return {
+        category,
+        multiple: round4(price.multiple),
+        basis: price.basis,
+        comps: calibration.compCounts.get(category) ?? 0,
+        rows,
+      };
+    })
+    .sort((a, b) => b.rows - a.rows || (a.category < b.category ? -1 : 1))
+    .slice(0, 14);
   const radar: RadarData = {
     as_of: snapshot.as_of,
     source: snapshot.source,
@@ -492,6 +534,11 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     board_size: board.length,
     early_size: early,
     live_size: live.length,
+    pricing: {
+      global_multiple: round4(calibration.global.multiple),
+      global_basis: calibration.global.basis,
+      categories,
+    },
     rows: board.map(radarRow),
     live,
   };
